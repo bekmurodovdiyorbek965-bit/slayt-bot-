@@ -1,0 +1,131 @@
+
+# Telegram Bot - Slayd, Kurs ishi, Esse, Referat tayyorlaydi
+# O'rnatish: pip install python-telegram-bot python-pptx python-docx
+# Ishga tushirish: BOT_TOKEN ni qo'yib -> python bot.py
+
+import os
+from telegram import Update, ReplyKeyboardMarkup, KeyboardButton
+from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes, ConversationHandler
+from pptx import Presentation
+from pptx.util import Inches, Pt
+from docx import Document
+
+TOKEN = os.getenv("BOT_TOKEN", "")
+
+# Holatlar
+TOPIC, TYPE, PAGES = range(3)
+
+MAIN_KB = ReplyKeyboardMarkup([
+    ["📊 Slayd taqdimot", "📝 Esse"],
+    ["📚 Kurs ishi", "📄 Referat"],
+    ["ℹ️ Yordam"]
+], resize_keyboard=True)
+
+TYPE_KB = ReplyKeyboardMarkup([
+    ["📊 Slayd taqdimot", "📝 Esse"],
+    ["📚 Kurs ishi", "📄 Referat"],
+    ["🔙 Orqaga"]
+], resize_keyboard=True)
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(
+        "Assalomu alaykum! 👋\n\nMen — o'quv ishlari botiman.\n\nNima tayyorlayman:\n📊 Slayd taqdimot (PPTX)\n📝 Esse (DOCX)\n📚 Kurs ishi rejasi + kirish (DOCX)\n📄 Referat (DOCX)\n\nBoshlash uchun turini tanlang 👇",
+        reply_markup=TYPE_KB
+    )
+    return TYPE
+
+async def choose_type(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    txt = update.message.text
+    if txt == "🔙 Orqaga":
+        return await start(update, context)
+    if txt == "ℹ️ Yordam":
+        await update.message.reply_text("Mavzuni yozing, men sizga tayyor fayl qilib beraman.\nMasalan: Zamonaviy traktorlar")
+        return TYPE
+    context.user_data["work_type"] = txt
+    await update.message.reply_text(
+        f"Tanladingiz: {txt} ✅\n\nEndi MAVZUNI yozing:\nMasalan: Zamonaviy traktor va qishloq xo'jaligi mashinalari",
+        reply_markup=ReplyKeyboardMarkup([["🔙 Orqaga"]], resize_keyboard=True)
+    )
+    return TOPIC
+
+async def get_topic(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.message.text == "🔙 Orqaga":
+        return await start(update, context)
+    context.user_data["topic"] = update.message.text
+    await update.message.reply_text(
+        "Necha bet / slayd bo'lsin?\nMasalan: 10\n(Yozmasangiz ham bo'ladi - 12 qilib beraman)",
+        reply_markup=ReplyKeyboardMarkup([["12"], ["🔙 Orqaga"]], resize_keyboard=True)
+    )
+    return PAGES
+
+def make_pptx(topic, n, path):
+    prs = Presentation()
+    prs.slide_width = Inches(13.33)
+    prs.slide_height = Inches(7.5)
+    # 1-bet
+    s = prs.slides.add_slide(prs.slide_layouts[6])
+    tx = s.shapes.add_textbox(Inches(0.5), Inches(2), Inches(12), Inches(3)).text_frame
+    tx.word_wrap = True
+    p = tx.paragraphs[0]; p.text = topic; p.font.size = Pt(44); p.font.bold = True
+    # Qolgan slaydlar
+    titles = ["Kirish","Asosiy tushunchalar","Asosiy qism","Tahlil va misollar","Afzallik va kamchiliklar","Xulosa","Foydalanilgan adabiyotlar"]
+    for i in range(1, n):
+        s = prs.slides.add_slide(prs.slide_layouts[6])
+        t = titles[i % len(titles)]
+        tx = s.shapes.add_textbox(Inches(0.5), Inches(0.3), Inches(12), Inches(1)).text_frame
+        tx.word_wrap = True
+        p = tx.paragraphs[0]; p.text = f"{i+1}. {t}"; p.font.size = Pt(36); p.font.bold = True
+        tx2 = s.shapes.add_textbox(Inches(0.5), Inches(1.5), Inches(12), Inches(5)).text_frame
+        tx2.word_wrap = True
+        p2 = tx2.paragraphs[0]; p2.text = f"Bu slaydda '{topic}' mavzusining '{t.lower()}' qismi yoritiladi.\n\n• Asosiy g'oya\n• Misol va tahlil\n• Xulosa"; p2.font.size = Pt(28)
+    prs.save(path)
+    return path
+
+def make_docx(work_type, topic, n, path):
+    doc = Document()
+    doc.add_heading(f"{topic}", 0)
+    doc.add_heading(f"{work_type} - Reja", level=1)
+    parts = ["Kirish","Asosiy qism","Tahlil","Xulosa","Foydalanilgan adabiyotlar"]
+    for p in parts:
+        doc.add_heading(p, level=2)
+        doc.add_paragraph(f"Bu bo'limda '{topic}' mavzusi bo'yicha {p.lower()} qismi yoritiladi. Talaba bu yerga o'z fikri, misol va tahlilini qo'shishi kerak.")
+    doc.add_paragraph(f"\nHajmi: taxminan {n} betga mo'ljallangan reja va namuna matn.")
+    doc.save(path)
+    return path
+
+async def get_pages(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.message.text == "🔙 Orqaga":
+        return await start(update, context)
+    try:
+        n = int(update.message.text)
+    except:
+        n = 12
+    n = max(5, min(20, n))
+    topic = context.user_data.get("topic", "Mavzu")
+    wtype = context.user_data.get("work_type", "📊 Slayd taqdimot")
+    await update.message.reply_text("Tayyorlayapman... ⏳ 1 daqiqa kuting")
+    uid = update.effective_user.id
+    if "Slayd" in wtype:
+        path = f"/tmp/{uid}_taqdimot.pptx"
+        make_pptx(topic, n, path)
+        await update.message.reply_document(document=open(path,'rb'), caption=f"✅ Tayyor! {topic}\n{n} ta slayd")
+    else:
+        path = f"/tmp/{uid}_ish.docx"
+        make_docx(wtype, topic, n, path)
+        await update.message.reply_document(document=open(path,'rb'), caption=f"✅ Tayyor! {topic}\n{wtype}")
+    await update.message.reply_text("Yana bitta tayyorlaymizmi? Turini tanlang 👇", reply_markup=TYPE_KB)
+    return TYPE
+
+def main():
+    app = Application.builder().token(TOKEN).build()
+    conv = ConversationHandler(
+        entry_points=[CommandHandler("start", start)],
+        states={TYPE:[MessageHandler(filters.TEXT & ~filters.COMMAND, choose_type)], TOPIC:[MessageHandler(filters.TEXT & ~filters.COMMAND, get_topic)], PAGES:[MessageHandler(filters.TEXT & ~filters.COMMAND, get_pages)]},
+        fallbacks=[CommandHandler("start", start)],
+    )
+    app.add_handler(conv)
+    print("Bot ishga tushdi...")
+    app.run_polling()
+
+if __name__ == "__main__":
+    main()
